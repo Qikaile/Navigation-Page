@@ -1,0 +1,1813 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#5f7c55" />
+  <title>New tab</title>
+
+  <style>
+    /* ============================================================
+       1. 基础变量与重置
+       ============================================================ */
+    :root {
+      --text: #fff;
+      --text-soft: rgba(255, 255, 255, 0.78);
+      --glass: rgba(255, 255, 255, 0.18);
+      --glass-border: rgba(255, 255, 255, 0.16);
+      --panel: rgba(17, 25, 22, 0.86);
+      --scene-blur: 18px;
+      --scene-brightness: 1;
+      --bg-fade: 1200ms;
+      --search-width: 420px;
+      --glass-alpha: 0.18;
+      --accent: #f5cf56;
+      /* 西文优先 Times New Roman，汉字回退思源宋体 CN */
+      --font-base: "Times New Roman", "Source Han Serif CN", "思源宋体 CN",
+        "Source Han Serif SC", "Noto Serif CJK SC", serif;
+      --ui-font: var(--font-base);
+      --ui-weight: 400;
+      --ui-scale: 1;
+      --ui-shadow-blur: 18px;
+      --ui-shadow-alpha: 0.16;
+      --page-width: 720px;
+      --page-gap: 18px;
+    }
+
+    * { box-sizing: border-box; }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      margin: 0;
+      overflow: hidden;
+    }
+
+    body {
+      color: var(--text);
+      background: #6f8a5a;
+      font-family: var(--ui-font);
+      -webkit-font-smoothing: antialiased;
+    }
+
+    button, input, select { font: inherit; }
+    button { color: inherit; }
+
+    /* ============================================================
+       2. 背景层：用内联 SVG 模拟虚化山景，保证单文件可直接运行
+       ============================================================ */
+    .scene {
+      position: fixed;
+      inset: 0;
+      z-index: -2;
+      overflow: hidden;
+      background: linear-gradient(180deg, #b9c672 0%, #8fa85f 30%, #4c6b4c 62%, #172824 100%);
+    }
+
+    .scene svg {
+      width: 100%;
+      height: 100%;
+      display: block;
+      filter: blur(var(--scene-blur)) brightness(var(--scene-brightness));
+      transform: scale(1.08);
+      transition: filter var(--bg-fade) ease, opacity var(--bg-fade) ease;
+    }
+
+    .uploaded-bg {
+      position: absolute;
+      inset: -4%;
+      background-size: cover;
+      background-position: center;
+      filter: blur(var(--scene-blur)) brightness(var(--scene-brightness));
+      transform: scale(1.06);
+      opacity: 0;
+      transition: filter var(--bg-fade) ease, opacity var(--bg-fade) ease;
+      pointer-events: none;
+    }
+
+    body[data-custom-bg="true"] .uploaded-bg { opacity: 1; }
+    body[data-custom-bg="true"] .scene > svg { opacity: 0; }
+
+    .scene::after {
+      content: "";
+      position: absolute;
+      inset: 0;
+      background:
+        linear-gradient(180deg, rgba(255, 255, 255, 0.04), rgba(0, 0, 0, 0.24)),
+        radial-gradient(circle at 74% 18%, rgba(255, 244, 184, 0.26), transparent 34%);
+      pointer-events: none;
+    }
+
+    body[data-theme="blue"] .scene {
+      background: linear-gradient(180deg, #a9c3ca 0%, #718fa4 32%, #344e58 66%, #132027 100%);
+    }
+
+    body[data-theme="dark"] .scene {
+      background: linear-gradient(180deg, #4b5147 0%, #303a34 34%, #18221f 70%, #0b100f 100%);
+    }
+
+    /* ============================================================
+       3. 主界面：时钟 / 问候天气 / 搜索
+       ============================================================ */
+    .interface {
+      position: relative;
+      width: 100%;
+      height: 100%;
+      min-height: 100svh;
+      font-weight: var(--ui-weight);
+      text-shadow: 0 2px var(--ui-shadow-blur) rgba(0, 0, 0, var(--ui-shadow-alpha));
+      scale: var(--ui-scale);
+      transform-origin: center center;
+    }
+
+    .clock-block,
+    .main-block,
+    .search-block {
+      position: absolute;
+      left: 50%;
+      transform: translateX(-50%);
+      width: min(92vw, var(--page-width));
+      text-align: center;
+    }
+
+    /* 页面列：多列时三块横向分布，默认单列居中 */
+    body[data-page-cols="2"] .clock-block { left: 32%; }
+    body[data-page-cols="2"] .main-block { left: 68%; }
+    body[data-page-cols="3"] .clock-block { left: 25%; }
+    body[data-page-cols="3"] .main-block { left: 50%; }
+    body[data-page-cols="3"] .search-block { left: 75%; }
+
+    /* 页面间距：以 18px 为基准，默认视觉与原来一致 */
+    .clock-block { top: calc(10.5% - (var(--page-gap) - 18px) * 0.3); }
+
+    .clock {
+      margin: 0;
+      font-size: clamp(56px, 6.6vw, 92px);
+      font-weight: 300;
+      line-height: 1;
+      letter-spacing: 0.015em;
+      text-shadow: inherit;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .clock .seconds {
+      font-size: inherit;
+      margin-left: 0.02em;
+      vertical-align: baseline;
+      opacity: 1;
+    }
+
+    .clock .seconds[hidden] { display: none; }
+
+    .date {
+      margin: 10px 0 0;
+      font-size: 14px;
+      letter-spacing: 0.08em;
+      color: var(--text-soft);
+    }
+
+    .main-block { top: calc(42% + (var(--page-gap) - 18px) * 0.2); }
+
+    .greeting {
+      margin: 0;
+      font-size: clamp(30px, 3.4vw, 46px);
+      font-weight: 400;
+      letter-spacing: 0.16em;
+      text-shadow: inherit;
+    }
+
+    .weather {
+      margin-top: 13px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 9px;
+      font-size: 25px;
+      font-weight: 300;
+      letter-spacing: 0.02em;
+    }
+
+    .weather svg {
+      width: 25px;
+      height: 25px;
+      color: var(--accent);
+      filter: drop-shadow(0 0 7px rgba(245, 207, 86, 0.28));
+    }
+
+    .search-block { top: calc(77% + (var(--page-gap) - 18px) * 0.4); }
+
+    .searchbar {
+      width: min(var(--search-width), 82vw);
+      height: 48px;
+      margin: 0 auto;
+      padding: 0 18px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      border: 1px solid var(--glass-border);
+      border-radius: 999px;
+      background: rgba(255, 255, 255, var(--glass-alpha));
+      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.12);
+      backdrop-filter: blur(14px) saturate(125%);
+      -webkit-backdrop-filter: blur(14px) saturate(125%);
+      transition: background 0.2s ease, transform 0.2s ease;
+    }
+
+    .searchbar:focus-within {
+      background: rgba(255, 255, 255, 0.24);
+      transform: translateY(-1px);
+    }
+
+    .searchbar input {
+      flex: 1;
+      min-width: 0;
+      border: 0;
+      outline: 0;
+      background: transparent;
+      color: #fff;
+      font-size: 14px;
+      letter-spacing: 0.02em;
+    }
+
+    .searchbar input::placeholder {
+      color: rgba(255, 255, 255, 0.7);
+      opacity: 1;
+    }
+
+    .searchbar button {
+      flex: 0 0 auto;
+      width: 28px;
+      height: 28px;
+      display: grid;
+      place-items: center;
+      border: 0;
+      border-radius: 50%;
+      background: rgba(255, 255, 255, 0.12);
+      cursor: pointer;
+      transition: background 0.2s ease;
+    }
+
+    .searchbar button:hover { background: rgba(255, 255, 255, 0.24); }
+    .searchbar button svg { width: 15px; height: 15px; }
+
+    /* ============================================================
+       4. 右下角设置入口
+       ============================================================ */
+    .settings-toggle {
+      position: fixed;
+      right: 28px;
+      bottom: 26px;
+      width: 34px;
+      height: 34px;
+      padding: 4px;
+      border: 0;
+      background: transparent;
+      cursor: pointer;
+      opacity: 0.9;
+      z-index: 30;
+      transition: transform 0.35s ease, opacity 0.2s ease;
+    }
+
+    .settings-toggle:hover { transform: rotate(45deg); opacity: 1; }
+    .settings-toggle svg { width: 100%; height: 100%; fill: currentColor; }
+
+    /* ============================================================
+       5. 设置抽屉
+       ============================================================ */
+    .scrim {
+      position: fixed;
+      inset: 0;
+      z-index: 18;
+      background: rgba(0, 0, 0, 0.28);
+      opacity: 0;
+      visibility: hidden;
+      transition: opacity 0.25s ease, visibility 0.25s ease;
+    }
+
+    body.settings-open .scrim { opacity: 1; visibility: visible; }
+
+    .settings-panel {
+      position: fixed;
+      top: 0;
+      right: 0;
+      bottom: 0;
+      z-index: 20;
+      width: 370px;
+      max-width: 90vw;
+      padding: 26px 22px 40px;
+      overflow-y: auto;
+      background: var(--panel);
+      border-left: 1px solid rgba(255, 255, 255, 0.1);
+      backdrop-filter: blur(24px);
+      -webkit-backdrop-filter: blur(24px);
+      box-shadow: -18px 0 50px rgba(0, 0, 0, 0.24);
+      transform: translateX(104%);
+      transition: transform 0.3s cubic-bezier(0.22, 0.8, 0.28, 1);
+    }
+
+    body.settings-open .settings-panel { transform: translateX(0); }
+
+    .panel-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 22px;
+    }
+
+    .panel-head h2 {
+      margin: 0;
+      font-size: 17px;
+      font-weight: 600;
+      letter-spacing: 0.08em;
+    }
+
+    .panel-close {
+      width: 30px;
+      height: 30px;
+      border: 0;
+      border-radius: 50%;
+      background: rgba(255, 255, 255, 0.1);
+      cursor: pointer;
+      font-size: 16px;
+      line-height: 1;
+    }
+
+    .settings-section {
+      padding: 16px 0;
+      border-top: 1px solid rgba(255, 255, 255, 0.1);
+    }
+
+    .settings-section h3 {
+      margin: 0 0 14px;
+      font-size: 12px;
+      font-weight: 600;
+      letter-spacing: 0.14em;
+      color: rgba(255, 255, 255, 0.58);
+      text-transform: uppercase;
+    }
+
+    .setting-row {
+      min-height: 38px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+      font-size: 13px;
+    }
+
+    .setting-row + .setting-row { margin-top: 8px; }
+
+    .setting-row select,
+    .setting-row input[type="text"] {
+      width: 150px;
+      max-width: 55%;
+      height: 32px;
+      padding: 0 10px;
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      border-radius: 8px;
+      outline: 0;
+      background: rgba(255, 255, 255, 0.08);
+      color: #fff;
+      font-size: 12px;
+    }
+
+    .setting-row select option { background: #1b2823; }
+
+    .switch {
+      position: relative;
+      width: 38px;
+      height: 22px;
+      flex: 0 0 auto;
+    }
+
+    .switch input { opacity: 0; width: 0; height: 0; }
+
+    .slider {
+      position: absolute;
+      inset: 0;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.18);
+      cursor: pointer;
+      transition: background 0.2s ease;
+    }
+
+    .slider::before {
+      content: "";
+      position: absolute;
+      left: 3px;
+      top: 3px;
+      width: 16px;
+      height: 16px;
+      border-radius: 50%;
+      background: #fff;
+      transition: transform 0.2s ease;
+    }
+
+    .switch input:checked + .slider { background: #78936f; }
+    .switch input:checked + .slider::before { transform: translateX(16px); }
+
+    .range {
+      width: 150px;
+      max-width: 55%;
+      accent-color: #a9bd8b;
+    }
+
+    .hint {
+      margin: 10px 0 0;
+      font-size: 11px;
+      line-height: 1.6;
+      color: rgba(255, 255, 255, 0.45);
+    }
+
+    .upload-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-width: 96px;
+      height: 32px;
+      padding: 0 12px;
+      border: 1px dashed rgba(255, 255, 255, 0.28);
+      border-radius: 8px;
+      background: rgba(255, 255, 255, 0.06);
+      cursor: pointer;
+      font-size: 12px;
+      transition: background 0.2s ease, border-color 0.2s ease;
+    }
+
+    .upload-btn:hover {
+      background: rgba(255, 255, 255, 0.13);
+      border-color: rgba(255, 255, 255, 0.45);
+    }
+
+    .upload-btn input { display: none; }
+
+    .bg-thumbs {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 8px;
+      margin-top: 12px;
+    }
+
+    .bg-thumb {
+      position: relative;
+      aspect-ratio: 4 / 3;
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      border-radius: 8px;
+      background-size: cover;
+      background-position: center;
+      cursor: pointer;
+      overflow: hidden;
+    }
+
+    .bg-thumb.active {
+      border-color: #a9bd8b;
+      box-shadow: inset 0 0 0 1px #a9bd8b;
+    }
+
+    .bg-thumb button {
+      position: absolute;
+      top: 3px;
+      right: 3px;
+      width: 18px;
+      height: 18px;
+      padding: 0;
+      border: 0;
+      border-radius: 50%;
+      background: rgba(0, 0, 0, 0.55);
+      color: #fff;
+      font-size: 12px;
+      line-height: 1;
+      cursor: pointer;
+    }
+
+    .bg-actions {
+      display: flex;
+      justify-content: space-between;
+      gap: 10px;
+      margin-top: 10px;
+    }
+
+    .text-btn {
+      padding: 0;
+      border: 0;
+      background: transparent;
+      color: rgba(255, 255, 255, 0.6);
+      font-size: 11px;
+      cursor: pointer;
+    }
+
+    .text-btn:hover { color: #fff; }
+
+    /* ============================================================
+       5.1 浅色卡片设置面板（与参考截图保持一致）
+       ============================================================ */
+    :root {
+      --panel-bg: #f4f5f8;
+      --card-bg: #ffffff;
+      --panel-text: #20252b;
+      --panel-muted: #8d939d;
+      --pill-bg: #e6e8ec;
+      --divider: #edf0f3;
+      --green: #48bd5a;
+      --blue: #2f80ed;
+    }
+
+    body[data-hide-settings="true"] .settings-toggle { opacity: 0; }
+
+    .scrim { background: rgba(20, 30, 25, 0.22); }
+
+    .settings-panel {
+      width: 430px;
+      max-width: 94vw;
+      padding: 28px 24px 60px;
+      background: var(--panel-bg);
+      color: var(--panel-text);
+      border-left: 1px solid #e2e5e9;
+      box-shadow: -16px 0 48px rgba(0, 0, 0, 0.16);
+      backdrop-filter: none;
+      -webkit-backdrop-filter: none;
+    }
+
+    .panel-head { margin-bottom: 18px; }
+    .panel-head h2 { color: #3a3f46; font-size: 18px; font-weight: 400; }
+    .panel-close { background: var(--pill-bg); color: #5a6068; }
+
+    .settings-section { margin-top: 20px; padding: 0; border: 0; }
+    .settings-section h3 {
+      margin: 0 0 8px 6px;
+      font-size: 14px;
+      font-weight: 400;
+      letter-spacing: 0.02em;
+      color: var(--panel-muted);
+      text-transform: none;
+    }
+
+    .settings-card {
+      padding: 4px 22px;
+      border-radius: 24px;
+      background: var(--card-bg);
+      box-shadow: 0 8px 26px rgba(35, 45, 55, 0.05);
+    }
+
+    .setting-row {
+      min-height: 72px;
+      gap: 14px;
+      font-size: 16px;
+      border-bottom: 1px solid var(--divider);
+    }
+
+    .setting-row:last-child { border-bottom: 0; }
+    .setting-row + .setting-row { margin-top: 0; }
+    .setting-row > span { white-space: nowrap; }
+
+    .control,
+    .field-group {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+      max-width: 58%;
+    }
+
+    .setting-row input[type="text"] { width: 120px; max-width: 120px; }
+    .field-group input[type="text"] { width: 96px; min-width: 0; }
+    .setting-row select { max-width: 170px; }
+
+    .setting-row select,
+    .setting-row input[type="text"],
+    .pill {
+      width: auto;
+      min-width: 110px;
+      max-width: none;
+      height: 40px;
+      padding: 0 16px;
+      border: 0;
+      border-radius: 999px;
+      background: var(--pill-bg);
+      color: #4a5058;
+      font-size: 15px;
+      text-align: center;
+      outline: 0;
+      appearance: none;
+    }
+
+    .setting-row input[type="text"]::placeholder { color: #a2a8b0; }
+    .setting-row select option { background: #fff; color: #4a5058; }
+
+    .switch { width: 60px; height: 32px; }
+    .slider { background: #c9cdd3; }
+    .slider::before {
+      left: 3px;
+      top: 3px;
+      width: 26px;
+      height: 26px;
+      box-shadow: 0 2px 5px rgba(0, 0, 0, 0.15);
+    }
+    .switch input:checked + .slider { background: var(--green); }
+    .switch input:checked + .slider::before { transform: translateX(28px); }
+
+    .range { width: 150px; accent-color: var(--blue); }
+    .hint { margin: 8px 6px 0; font-size: 11px; color: #9ba1aa; }
+
+    .upload-btn {
+      min-width: 0;
+      height: 40px;
+      padding: 0 18px;
+      border: 0;
+      border-radius: 999px;
+      background: #dbeafe;
+      color: var(--blue);
+      font-size: 15px;
+    }
+    .upload-btn:hover { background: #cfe3fc; border-color: transparent; }
+    .bg-thumbs { margin: 0 0 12px; gap: 10px; }
+    .bg-thumb { border-color: #e3e6ea; border-radius: 12px; }
+    .bg-thumb.active { border-color: var(--green); box-shadow: inset 0 0 0 1px var(--green); }
+    .bg-actions { margin: 4px 0 10px; }
+    .text-btn { color: #7d848e; font-size: 12px; }
+    .text-btn:hover { color: var(--blue); }
+
+    .icon-btn,
+    .help {
+      width: 24px;
+      height: 24px;
+      padding: 0;
+      border: 0;
+      border-radius: 50%;
+      background: var(--pill-bg);
+      color: #7d848e;
+      font-size: 12px;
+      cursor: pointer;
+    }
+    .icon-btn { width: 40px; height: 40px; font-size: 16px; }
+
+    .advanced-only { display: none; }
+    .settings-panel.show-all .advanced-only { display: flex; }
+
+    .pill-btn {
+      width: 40px;
+      height: 40px;
+      padding: 0;
+      border: 0;
+      border-radius: 999px;
+      background: var(--pill-bg);
+      color: #4a5058;
+      font-size: 15px;
+      cursor: pointer;
+    }
+    .pill-btn:hover { background: #d9dde3; }
+
+    .save-status {
+      font-size: 13px;
+      color: var(--green);
+      text-align: right;
+    }
+
+    .custom-style textarea {
+      width: 100%;
+      min-height: 110px;
+      padding: 12px 14px;
+      border: 1px solid var(--divider);
+      border-radius: 14px;
+      background: #fff;
+      color: #4a5058;
+      font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
+      font-size: 12px;
+      line-height: 1.6;
+      resize: vertical;
+      outline: 0;
+    }
+    .custom-style textarea:focus { border-color: var(--blue); }
+    .custom-style .style-actions { display: flex; gap: 10px; margin-top: 10px; }
+
+    /* 布局工具箱：显示区块边界与当前参数 */
+    .layout-badge {
+      position: fixed;
+      left: 20px;
+      bottom: 20px;
+      z-index: 5;
+      display: none;
+      padding: 10px 14px;
+      border-radius: 12px;
+      background: rgba(18, 26, 23, 0.72);
+      color: #fff;
+      font-size: 12px;
+      line-height: 1.7;
+      letter-spacing: 0.02em;
+      backdrop-filter: blur(8px);
+      -webkit-backdrop-filter: blur(8px);
+      pointer-events: none;
+    }
+    body.layout-tools .layout-badge { display: block; }
+    body.layout-tools .clock-block,
+    body.layout-tools .main-block,
+    body.layout-tools .search-block {
+      outline: 1px dashed rgba(255, 255, 255, 0.55);
+      outline-offset: 10px;
+    }
+    body.layout-tools .clock-block::after,
+    body.layout-tools .main-block::after,
+    body.layout-tools .search-block::after {
+      content: attr(data-label);
+      position: absolute;
+      top: -30px;
+      left: 0;
+      padding: 2px 8px;
+      border-radius: 6px;
+      background: rgba(18, 26, 23, 0.7);
+      color: #fff;
+      font-size: 11px;
+      letter-spacing: 0.04em;
+    }
+
+    /* ============================================================
+       6. 响应式适配
+       ============================================================ */
+    @media (max-width: 600px) {
+      .clock-block { top: 13%; }
+      .clock { font-size: clamp(58px, 17vw, 76px); }
+      .date { font-size: 12px; margin-top: 8px; }
+      .main-block { top: 41%; }
+      .greeting { font-size: 32px; }
+      .weather { font-size: 23px; margin-top: 11px; }
+      .search-block { top: calc(76% + (var(--page-gap) - 18px) * 0.4); }
+      .searchbar { height: 46px; }
+      .settings-toggle { right: 18px; bottom: 18px; }
+      .settings-panel { width: 100vw; max-width: 100vw; padding-top: 22px; }
+
+      /* 窄屏下收紧设置控件，避免横向溢出 */
+      .setting-row { gap: 8px; font-size: 14px; }
+      .control,
+      .field-group { max-width: 62%; }
+      .setting-row select,
+      .setting-row input[type="text"],
+      .pill { min-width: 88px; padding: 0 10px; font-size: 13px; }
+      .setting-row select { max-width: 130px; }
+      .pill-btn { width: 32px; height: 36px; font-size: 13px; }
+      .range { width: 110px; }
+      .upload-btn { padding: 0 12px; font-size: 13px; }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after {
+        scroll-behavior: auto !important;
+        transition-duration: 0.01ms !important;
+        animation-duration: 0.01ms !important;
+      }
+    }
+  </style>
+  <style id="customStyle"></style>
+</head>
+
+<body data-theme="green">
+  <!-- 背景层 -->
+  <div class="scene" aria-hidden="true">
+    <svg viewBox="0 0 1920 928" preserveAspectRatio="xMidYMid slice">
+      <defs>
+        <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stop-color="#c2cd79" />
+          <stop offset="35%" stop-color="#91aa63" />
+          <stop offset="68%" stop-color="#41634a" />
+          <stop offset="100%" stop-color="#152522" />
+        </linearGradient>
+        <radialGradient id="sunGlow" cx="72%" cy="17%" r="42%">
+          <stop offset="0%" stop-color="#fff4b8" stop-opacity="0.65" />
+          <stop offset="100%" stop-color="#fff4b8" stop-opacity="0" />
+        </radialGradient>
+      </defs>
+      <rect width="1920" height="928" fill="url(#sky)" />
+      <rect width="1920" height="928" fill="url(#sunGlow)" />
+      <!-- 远山 -->
+      <path d="M0 430 Q220 270 410 405 T830 355 Q1080 230 1320 410 T1920 345 V928 H0Z" fill="#567355" opacity="0.92" />
+      <!-- 中景山脊 -->
+      <path d="M0 520 Q250 380 500 495 T1010 450 Q1260 330 1530 500 T1920 455 V928 H0Z" fill="#355844" opacity="0.94" />
+      <!-- 前景树影 -->
+      <path d="M0 660 Q180 560 360 645 T720 620 Q920 540 1130 650 T1510 600 Q1730 520 1920 625 V928 H0Z" fill="#1c3730" opacity="0.96" />
+      <path d="M0 770 Q260 690 520 760 T1040 730 Q1320 655 1600 755 T1920 720 V928 H0Z" fill="#10231f" opacity="0.9" />
+    </svg>
+    <div class="uploaded-bg" id="uploadedBg"></div>
+  </div>
+
+  <!-- 主界面 -->
+  <main class="interface">
+    <section class="clock-block" aria-label="时间与日期" data-label="时间与日期">
+      <h1 class="clock">
+        <span id="clockMain">09:16</span><span class="seconds" id="clockSeconds" hidden>:00</span>
+      </h1>
+      <p class="date" id="dateText">12月4日星期五</p>
+    </section>
+
+    <section class="main-block" aria-label="问候与天气" data-label="问候与天气">
+      <h2 class="greeting" id="greeting">早上好</h2>
+      <div class="weather" id="weather" aria-label="当前天气 晴 15 度">
+        <span id="weatherIcon" aria-hidden="true">
+          <svg viewBox="0 0 24 24">
+            <circle cx="12" cy="12" r="4.6" fill="currentColor" />
+            <g stroke="currentColor" stroke-width="2" stroke-linecap="round">
+              <path d="M12 1.5v2.6M12 19.9v2.6M22.5 12h-2.6M4.1 12H1.5M19.4 4.6l-1.8 1.8M6.4 17.6l-1.8 1.8M19.4 19.4l-1.8-1.8M6.4 6.4 4.6 4.6" />
+            </g>
+          </svg>
+        </span>
+        <span id="tempText">15°</span>
+      </div>
+    </section>
+
+    <section class="search-block" aria-label="搜索" data-label="搜索">
+      <form class="searchbar" id="searchForm" role="search">
+        <input
+          id="searchInput"
+          type="search"
+          autocomplete="off"
+          spellcheck="false"
+          aria-label="搜索"
+          placeholder="搜索...(◕ܫ◕)"
+        />
+        <button type="submit" aria-label="提交搜索">
+          <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+            <path d="M10 2a8 8 0 1 0 4.9 14.32l4.39 4.39a1.5 1.5 0 0 0 2.12-2.12l-4.39-4.39A8 8 0 0 0 10 2Zm0 3a5 5 0 1 1 0 10 5 5 0 0 1 0-10Z" />
+          </svg>
+        </button>
+      </form>
+    </section>
+  </main>
+
+  <!-- 布局工具箱提示 -->
+  <div class="layout-badge" id="layoutBadge" aria-hidden="true"></div>
+
+  <!-- 设置入口与抽屉 -->
+  <button class="settings-toggle" id="settingsToggle" aria-label="打开设置" title="设置">
+    <svg viewBox="0 0 52.83 52.9" aria-hidden="true">
+      <path d="M29.73 52.57c-.26-.2-.93-1.41-1.48-2.71-1.1-2.57-1.42-2.93-2.42-2.68-.51.13-.89.66-1.67 2.36-1.2 2.59-1.6 3.11-2.4 3.11-1.1 0-1.35-.58-1.51-3.48-.13-2.38-.23-2.78-.73-3.2-.32-.25-.7-.46-.84-.46s-1.25.95-2.46 2.12c-1.22 1.16-2.38 2.11-2.59 2.11-.52 0-1.25-.86-1.25-1.49 0-.28.3-1.56.67-2.84 1.12-3.84.46-4.31-3.47-2.54-2.15.98-2.6 1.1-3.16.83-1.08-.49-.85-1.45.93-3.9 1.72-2.37 1.91-3.07 1-3.66-.5-.3-1.06-.33-3.2-.11-2.9.29-3.27.22-3.6-.64-.33-.89.05-1.37 2.2-2.83 1.07-.72 2.14-1.5 2.38-1.74 1.1-1.1.16-1.97-2.97-2.78C.38 27.33-.28 26.82.1 25.72c.23-.64.53-.79 2.97-1.42 1.5-.4 2.9-.85 3.1-1.03.77-.63.46-1.54-.84-2.44-2.35-1.62-3.8-2.85-3.8-3.21 0-.2.22-.64.5-.97.48-.6.5-.6 3.35-.3 2.56.29 2.9.27 3.34-.12.27-.24.48-.64.48-.89 0-.24-.7-1.5-1.58-2.8-.88-1.29-1.59-2.53-1.59-2.77 0-.48.8-1.3 1.27-1.3.17 0 1.43.56 2.8 1.24 2.22 1.1 2.59 1.2 3.19.93.84-.38.86-.96.13-3.82-.68-2.68-.61-3.42.36-3.76.68-.24.87-.12 2.91 1.91 1.2 1.2 2.37 2.17 2.6 2.17.88 0 1.26-.89 1.54-3.7C21.13.59 21.4 0 22.44 0c.67 0 1.17.71 2.24 3.23 1.48 3.46 2.38 3.5 3.98.14C29.95.65 30.26.27 31.2.27c1 0 1.19.46 1.38 3.53.09 1.44.3 2.78.46 2.98.68.82 1.61.4 3.7-1.62 1.12-1.1 2.18-1.98 2.35-1.98.17 0 .54.12.82.27.7.38.66 1.39-.2 4.23-.68 2.3-.68 2.38-.21 2.9.66.74 1.06.68 3.67-.53 2.43-1.12 3.04-1.25 3.55-.74.64.64.3 1.64-1.3 3.84-1.28 1.78-1.57 2.35-1.44 2.88.23.9.9 1.09 3.14.86 3.25-.32 3.57-.29 4.05.44.38.6.39.72.03 1.27-.22.34-1.35 1.24-2.52 2-1.16.77-2.17 1.6-2.23 1.85-.25.92.26 1.59 1.44 1.9 3.93 1.02 4.7 1.33 4.86 1.96.3 1.24-.22 1.63-3.05 2.28-4.1.92-4.48 1.93-1.54 3.95 3.15 2.17 3.63 2.89 2.59 3.84-.48.43-.74.45-3.34.15-2.55-.28-2.85-.27-3.3.14-.28.25-.5.65-.5.88 0 .24.7 1.49 1.58 2.78.87 1.29 1.59 2.56 1.59 2.83s-.31.69-.69.93c-.67.44-.74.42-3.3-.83-2.3-1.14-2.68-1.25-3.28-.98-.84.38-.87 1.09-.13 3.74.71 2.56.62 3.5-.36 3.84-.7.25-.86.14-2.88-1.91-3.1-3.16-3.7-2.93-4.14 1.52-.21 2.1-.39 2.85-.74 3.11-.58.43-.93.42-1.53-.01Zm.75-10.23c1.12-.29 2.78-.91 3.68-1.39a20.16 20.16 0 0 0 6.23-5.87c1.16-2.37 2.24-4.33 2.02-6.9l-7.43-.07c-6.82-.07-7.46-.03-7.85.4-.77.86-7.08 12.01-7.08 12.51 0 1.57 6.34 2.37 10.43 1.32Zm-9.73-9.13c1.96-3.4 3.53-6.38 3.53-6.75 0-1.03-6.91-12.82-7.57-12.91-.74-.11-3.68 3.05-4.8 5.16a16.98 16.98 0 0 0-.02 15.46c1.12 2.1 4.08 5.3 4.8 5.2.39-.06 1.5-1.76 4.06-6.16Zm21.18-12.13A17 17 0 0 0 30.1 10.42c-3.53-.89-9.8-.02-10 1.38-.08.5 6.05 11.48 7.03 12.61.38.43 1.02.46 7.84.4l7.43-.07c.19-1.27-.1-2.6-.48-3.66Z" />
+    </svg>
+  </button>
+
+  <div class="scrim" id="scrim" aria-hidden="true"></div>
+
+  <aside class="settings-panel show-all" id="settingsPanel" aria-label="设置面板" aria-hidden="true">
+    <div class="panel-head">
+      <h2>设置</h2>
+      <button class="panel-close" id="settingsClose" aria-label="关闭设置">×</button>
+    </div>
+
+    <!-- 设置管理 -->
+    <section class="settings-section">
+      <h3>设置管理</h3>
+      <div class="settings-card">
+        <div class="setting-row">
+          <span>保存状态</span>
+          <span class="save-status" id="saveStatus">设置将自动保存到本机</span>
+        </div>
+        <div class="setting-row">
+          <span>手动保存</span>
+          <button type="button" class="upload-btn" id="saveSettingsBtn">立即保存</button>
+        </div>
+        <div class="setting-row">
+          <span>恢复默认</span>
+          <button type="button" class="upload-btn" id="resetSettingsBtn">恢复默认设置</button>
+        </div>
+      </div>
+      <p class="hint">设置修改后自动保存，刷新或重开标签页均保留。</p>
+    </section>
+
+    <!-- 通用 -->
+    <section class="settings-section">
+      <h3>通用</h3>
+      <div class="settings-card">
+        <div class="setting-row">
+          <span>显示所有设置</span>
+          <label class="switch"><input type="checkbox" id="showAll" checked /><span class="slider"></span></label>
+        </div>
+        <div class="setting-row">
+          <span class="control">选项卡外观 <button class="help" type="button" title="浏览器标签页显示的图标与标题">?</button></span>
+          <div class="control">
+            <span class="pill">☁</span>
+            <input type="text" id="tabTitle" value="新标签页" maxlength="40" />
+          </div>
+        </div>
+        <div class="setting-row">
+          <span class="control">隐藏设置图标 <button class="help" type="button" title="开启后仍可点击右下角区域打开设置">?</button></span>
+          <label class="switch"><input type="checkbox" id="hideSettings" /><span class="slider"></span></label>
+        </div>
+      </div>
+    </section>
+
+    <!-- 背景 -->
+    <section class="settings-section">
+      <h3>背景</h3>
+      <div class="settings-card">
+        <div class="setting-row">
+          <span>背景类型</span>
+          <select id="bgType">
+            <option value="local" selected>本地文件</option>
+            <option value="images">图片</option>
+            <option value="color">纯色</option>
+          </select>
+        </div>
+        <div class="setting-row">
+          <span>切换背景</span>
+          <button class="icon-btn" type="button" id="bgRefresh" aria-label="切换背景">↻</button>
+        </div>
+        <div class="setting-row advanced-only">
+          <span>我的文件（图片或视频）</span>
+          <label class="upload-btn">
+            添加新的
+            <input type="file" id="bgUpload" accept="image/*" multiple />
+          </label>
+        </div>
+        <div class="bg-thumbs" id="bgThumbs" aria-label="已上传背景"></div>
+        <div class="bg-actions advanced-only">
+          <button type="button" class="text-btn" id="bgReset">恢复默认背景</button>
+          <button type="button" class="text-btn" id="bgClear">清空上传图片</button>
+        </div>
+        <p class="hint" id="bgHint">图片会自动压缩至最长边 1600px，并保存在本机浏览器中。</p>
+        <div class="setting-row">
+          <span>模糊度</span>
+          <input class="range" type="range" id="blurRange" min="0" max="40" value="18" />
+        </div>
+        <div class="setting-row advanced-only">
+          <span>亮度</span>
+          <input class="range" type="range" id="brightnessRange" min="50" max="130" value="100" />
+        </div>
+        <div class="setting-row advanced-only">
+          <span>淡入时间</span>
+          <input class="range" type="range" id="fadeRange" min="0" max="6000" step="400" value="1200" />
+        </div>
+      </div>
+    </section>
+
+    <!-- 时间和日期 -->
+    <section class="settings-section">
+      <h3>时间和日期</h3>
+      <div class="settings-card">
+        <div class="setting-row">
+          <span>启用</span>
+          <label class="switch"><input type="checkbox" id="timeEnable" checked /><span class="slider"></span></label>
+        </div>
+        <div class="setting-row">
+          <span>12 小时制</span>
+          <label class="switch"><input type="checkbox" id="use12Hour" /><span class="slider"></span></label>
+        </div>
+        <div class="setting-row">
+          <span>显示秒</span>
+          <label class="switch"><input type="checkbox" id="showSeconds" /><span class="slider"></span></label>
+        </div>
+        <div class="setting-row">
+          <span>时钟大小</span>
+          <input class="range" type="range" id="clockSize" min="40" max="120" value="92" />
+        </div>
+        <div class="setting-row">
+          <span>日期大小</span>
+          <input class="range" type="range" id="dateSize" min="10" max="40" value="14" />
+        </div>
+      </div>
+    </section>
+
+    <!-- 天气与问候 -->
+    <section class="settings-section">
+      <h3>天气与问候</h3>
+      <div class="settings-card">
+        <div class="setting-row">
+          <span>启用</span>
+          <label class="switch"><input type="checkbox" id="weatherEnable" checked /><span class="slider"></span></label>
+        </div>
+        <div class="setting-row">
+          <span>城市</span>
+          <input type="text" id="cityInput" value="北京" />
+        </div>
+        <div class="setting-row">
+          <span>单位</span>
+          <select id="tempUnit">
+            <option value="C" selected>摄氏度</option>
+            <option value="F">华氏度</option>
+          </select>
+        </div>
+        <div class="setting-row">
+          <span>问候语</span>
+          <label class="switch"><input type="checkbox" id="greetingEnable" checked /><span class="slider"></span></label>
+        </div>
+        <div class="setting-row">
+          <span>问候模式</span>
+          <select id="greetingMode">
+            <option value="auto" selected>自动</option>
+            <option value="custom">自定义</option>
+          </select>
+        </div>
+        <div class="setting-row advanced-only">
+          <span>早上</span>
+          <input type="text" id="greetingMorning" value="早上好" />
+        </div>
+        <div class="setting-row advanced-only">
+          <span>下午</span>
+          <input type="text" id="greetingAfternoon" value="下午好" />
+        </div>
+        <div class="setting-row advanced-only">
+          <span>晚上</span>
+          <input type="text" id="greetingEvening" value="晚上好" />
+        </div>
+        <div class="setting-row advanced-only">
+          <span>只在夜间</span>
+          <input type="text" id="greetingNight" value="晚安" />
+        </div>
+        <div class="setting-row">
+          <span>问候语大小</span>
+          <input class="range" type="range" id="greetingSize" min="24" max="64" value="46" />
+        </div>
+        <div class="setting-row">
+          <span>天气大小</span>
+          <input class="range" type="range" id="weatherSize" min="14" max="48" value="25" />
+        </div>
+        <p class="hint">问候语按当前时段实时切换；天气数据来自 Open-Meteo，离线时使用内置示例数据。</p>
+      </div>
+    </section>
+
+    <!-- 搜索框 -->
+    <section class="settings-section">
+      <h3>搜索框</h3>
+      <div class="settings-card">
+        <div class="setting-row">
+          <span>启用</span>
+          <label class="switch"><input type="checkbox" id="searchEnable" checked /><span class="slider"></span></label>
+        </div>
+        <div class="setting-row">
+          <span class="control">搜索引擎 <button class="help" type="button" title="选择回车搜索时使用的引擎">?</button></span>
+          <select id="engineSelect">
+            <option value="bing" selected>Bing</option>
+            <option value="baidu">百度</option>
+            <option value="google">Google</option>
+          </select>
+        </div>
+        <div class="setting-row">
+          <span>占位符文本</span>
+          <input type="text" id="searchPlaceholder" value="搜索...(◕ܫ◕)" />
+        </div>
+        <div class="setting-row advanced-only">
+          <span>宽度</span>
+          <input class="range" type="range" id="searchWidth" min="240" max="640" value="420" />
+        </div>
+        <div class="setting-row advanced-only">
+          <span class="control">背景 <span aria-hidden="true">☀</span></span>
+          <input class="range" type="range" id="searchBg" min="0" max="100" value="18" />
+        </div>
+        <p class="hint">快捷键：⌘ K / Ctrl K 聚焦搜索框，回车直接搜索。</p>
+      </div>
+    </section>
+
+    <!-- 字体 -->
+    <section class="settings-section">
+      <h3>字体</h3>
+      <div class="settings-card">
+        <div class="setting-row">
+          <span class="control">字体系列 <button class="help" type="button" title="默认：汉字使用思源宋体 CN，英文使用 Times New Roman">?</button></span>
+          <div class="control">
+            <select id="fontFamily">
+              <option value="mixed" selected>思源 + Times</option>
+              <option value="serif">思源宋体 CN</option>
+              <option value="times">Times New Roman</option>
+              <option value="noto">Noto Sans SC</option>
+            </select>
+            <button type="button" class="pill-btn" id="fontApply" title="应用字体系列">✓</button>
+          </div>
+        </div>
+        <div class="setting-row">
+          <span>字重</span>
+          <select id="fontWeight">
+            <option value="300">纤细</option>
+            <option value="400" selected>正常</option>
+            <option value="500">中等</option>
+            <option value="700">加粗</option>
+          </select>
+        </div>
+        <div class="setting-row">
+          <span>颜色</span>
+          <input type="text" id="fontColor" value="#ffffff" />
+        </div>
+        <div class="setting-row advanced-only">
+          <span>大小</span>
+          <input class="range" type="range" id="fontSize" min="80" max="140" value="100" />
+        </div>
+        <div class="setting-row advanced-only">
+          <span>阴影</span>
+          <input class="range" type="range" id="fontShadow" min="0" max="40" value="18" />
+        </div>
+      </div>
+    </section>
+
+    <!-- 页面布局 -->
+    <section class="settings-section">
+      <h3 class="control">页面布局 <button class="help" type="button" title="调整主内容区的宽度、间距与分列方式">?</button></h3>
+      <div class="settings-card">
+        <div class="setting-row">
+          <span>打开布局工具箱</span>
+          <button type="button" class="upload-btn" id="layoutToolbox">打开</button>
+        </div>
+        <div class="setting-row advanced-only">
+          <span>页面列</span>
+          <select id="pageCols">
+            <option value="1" selected>简单的</option>
+            <option value="2">两列</option>
+            <option value="3">三列</option>
+          </select>
+        </div>
+        <div class="setting-row advanced-only">
+          <span>页面宽度</span>
+          <input class="range" type="range" id="pageWidth" min="320" max="1200" step="20" value="720" />
+        </div>
+        <div class="setting-row advanced-only">
+          <span>页面间距</span>
+          <input class="range" type="range" id="pageGap" min="0" max="60" value="18" />
+        </div>
+      </div>
+    </section>
+
+    <!-- 自定义样式 -->
+    <section class="settings-section advanced-only">
+      <h3>自定义样式</h3>
+      <div class="settings-card custom-style">
+        <textarea id="customCss" spellcheck="false" placeholder="/* 输入 CSS，例如：.clock { letter-spacing: 0.08em; } */"></textarea>
+        <div class="style-actions">
+          <button type="button" class="upload-btn" id="cssApply">应用样式</button>
+          <button type="button" class="text-btn" id="cssClear">清空</button>
+        </div>
+        <p class="hint">仅作用于当前页面，不会修改其他标签页。</p>
+      </div>
+    </section>
+  </aside>
+
+  <script>
+    /* ==========================================================
+       0. 设置持久化（统一保存到本机浏览器）
+       ========================================================== */
+    const SETTINGS_KEY = 'newtab-home.settings.v1';
+    // 城市与温度单位沿用各自独立存储，此处不重复接管
+    const SETTING_IDS = [
+      'showAll', 'tabTitle', 'hideSettings',
+      'bgType', 'blurRange', 'brightnessRange', 'fadeRange',
+      'timeEnable', 'use12Hour', 'showSeconds', 'clockSize', 'dateSize',
+      'weatherEnable', 'greetingEnable', 'greetingMode', 'greetingMorning',
+      'greetingAfternoon', 'greetingEvening', 'greetingNight', 'greetingSize', 'weatherSize',
+      'searchEnable', 'searchPlaceholder', 'searchWidth', 'searchBg', 'engineSelect',
+      'fontFamily', 'fontWeight', 'fontColor', 'fontSize', 'fontShadow',
+      'pageCols', 'pageWidth', 'pageGap', 'customCss'
+    ];
+
+    const DEFAULT_SETTINGS = {};
+    SETTING_IDS.forEach((id) => {
+      const el = document.getElementById(id);
+      if (!el) return;
+      DEFAULT_SETTINGS[id] = el.type === 'checkbox' ? el.checked : el.value;
+    });
+
+    let isRestoringSettings = false;
+    let saveTimer = null;
+
+    function updateSaveStatus(text) {
+      const status = document.getElementById('saveStatus');
+      if (!status) return;
+      status.textContent = text;
+      clearTimeout(status._timer);
+      status._timer = setTimeout(() => {
+        status.textContent = '设置将自动保存到本机';
+      }, 2200);
+    }
+
+    function saveSettings() {
+      if (isRestoringSettings) return;
+      const data = {};
+      SETTING_IDS.forEach((id) => {
+        const el = document.getElementById(id);
+        if (!el) return;
+        data[id] = el.type === 'checkbox' ? el.checked : el.value;
+      });
+      try {
+        localStorage.setItem(SETTINGS_KEY, JSON.stringify(data));
+        updateSaveStatus('设置已保存');
+      } catch (error) {
+        updateSaveStatus('保存失败：浏览器存储不可用');
+      }
+    }
+
+    function scheduleSave() {
+      if (isRestoringSettings) return;
+      clearTimeout(saveTimer);
+      saveTimer = setTimeout(saveSettings, 300);
+    }
+
+    function dispatchSettingEvent(id) {
+      const el = document.getElementById(id);
+      if (!el) return;
+      const type = el.type === 'checkbox' || el.tagName === 'SELECT' ? 'change' : 'input';
+      el.dispatchEvent(new Event(type, { bubbles: true }));
+    }
+
+    function loadSettings() {
+      let data = null;
+      try {
+        data = JSON.parse(localStorage.getItem(SETTINGS_KEY) || 'null');
+      } catch (error) {}
+      if (!data || typeof data !== 'object') return;
+
+      isRestoringSettings = true;
+      SETTING_IDS.forEach((id) => {
+        const el = document.getElementById(id);
+        if (!el || !(id in data)) return;
+        if (el.type === 'checkbox') el.checked = Boolean(data[id]);
+        else el.value = data[id];
+      });
+      SETTING_IDS.forEach((id) => {
+        if (id !== 'customCss') dispatchSettingEvent(id);
+      });
+      if (typeof applyFontFamily === 'function') applyFontFamily();
+      const customStyle = document.getElementById('customStyle');
+      if (customStyle) customStyle.textContent = document.getElementById('customCss').value;
+      isRestoringSettings = false;
+    }
+
+    function resetSettings() {
+      isRestoringSettings = true;
+      SETTING_IDS.forEach((id) => {
+        const el = document.getElementById(id);
+        if (!el || !(id in DEFAULT_SETTINGS)) return;
+        if (el.type === 'checkbox') el.checked = DEFAULT_SETTINGS[id];
+        else el.value = DEFAULT_SETTINGS[id];
+      });
+      SETTING_IDS.forEach((id) => {
+        if (id !== 'customCss') dispatchSettingEvent(id);
+      });
+      if (typeof applyFontFamily === 'function') applyFontFamily();
+      const customStyle = document.getElementById('customStyle');
+      if (customStyle) customStyle.textContent = '';
+      isRestoringSettings = false;
+      saveSettings();
+      updateSaveStatus('已恢复默认设置');
+    }
+
+    /* ==========================================================
+       1. 时钟、日期与问候语
+       ========================================================== */
+    const clockMain = document.getElementById('clockMain');
+    const clockSeconds = document.getElementById('clockSeconds');
+    const dateText = document.getElementById('dateText');
+    const greeting = document.getElementById('greeting');
+
+    function updateClock() {
+      const now = new Date();
+      const is12Hour = document.getElementById('use12Hour').checked;
+      let hours = now.getHours();
+      const suffix = is12Hour ? (hours >= 12 ? ' PM' : ' AM') : '';
+      if (is12Hour) hours = hours % 12 || 12;
+
+      clockMain.textContent =
+        String(hours).padStart(2, '0') + ':' + String(now.getMinutes()).padStart(2, '0') + suffix;
+      clockSeconds.textContent = ':' + String(now.getSeconds()).padStart(2, '0');
+
+      const week = ['日', '一', '二', '三', '四', '五', '六'][now.getDay()];
+      dateText.textContent = `${now.getMonth() + 1}月${now.getDate()}日星期${week}`;
+
+      updateGreeting(now.getHours());
+    }
+
+    function updateGreeting(hour) {
+      const mode = document.getElementById('greetingMode').value;
+      let text;
+      if (mode === 'custom') {
+        if (hour < 11) text = document.getElementById('greetingMorning').value;
+        else if (hour < 18) text = document.getElementById('greetingAfternoon').value;
+        else if (hour < 22) text = document.getElementById('greetingEvening').value;
+        else text = document.getElementById('greetingNight').value;
+      } else {
+        text = hour < 11 ? '早上好' : hour < 18 ? '下午好' : '晚上好';
+      }
+      greeting.textContent = text || '早上好';
+    }
+
+    updateClock();
+    setInterval(updateClock, 1000);
+
+    /* ==========================================================
+       2. 搜索框与快捷键
+       ========================================================== */
+    const searchForm = document.getElementById('searchForm');
+    const searchInput = document.getElementById('searchInput');
+    const engineSelect = document.getElementById('engineSelect');
+
+    const engines = {
+      bing: 'https://www.bing.com/search?q=',
+      baidu: 'https://www.baidu.com/s?wd=',
+      google: 'https://www.google.com/search?q='
+    };
+
+    searchForm.addEventListener('submit', (event) => {
+      event.preventDefault();
+      const keyword = searchInput.value.trim();
+      if (!keyword) {
+        searchInput.focus();
+        return;
+      }
+      window.open(engines[engineSelect.value] + encodeURIComponent(keyword), '_blank', 'noopener');
+    });
+
+    document.addEventListener('keydown', (event) => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
+        event.preventDefault();
+        document.body.classList.remove('settings-open');
+        searchInput.focus();
+      }
+      if (event.key === 'Escape') {
+        document.body.classList.remove('settings-open');
+        searchInput.blur();
+      }
+    });
+
+    /* ==========================================================
+       3. 设置抽屉开合
+       ========================================================== */
+    const panel = document.getElementById('settingsPanel');
+    const scrim = document.getElementById('scrim');
+
+    function setSettingsOpen(open) {
+      document.body.classList.toggle('settings-open', open);
+      panel.setAttribute('aria-hidden', String(!open));
+      if (!open) searchInput.blur();
+    }
+
+    document.getElementById('settingsToggle').addEventListener('click', () => setSettingsOpen(true));
+    document.getElementById('settingsClose').addEventListener('click', () => setSettingsOpen(false));
+    scrim.addEventListener('click', () => setSettingsOpen(false));
+
+    /* ==========================================================
+       4. 设置项联动
+       ========================================================== */
+    // 面板内任意控件变化均触发自动保存（背景图片等独立存储除外）
+    panel.addEventListener('input', (event) => {
+      if (event.target.type === 'file') return;
+      scheduleSave();
+    });
+    panel.addEventListener('change', (event) => {
+      if (event.target.type === 'file') return;
+      scheduleSave();
+    });
+
+    document.getElementById('saveSettingsBtn').addEventListener('click', saveSettings);
+    document.getElementById('resetSettingsBtn').addEventListener('click', resetSettings);
+
+    document.getElementById('showAll').addEventListener('change', (event) => {
+      panel.classList.toggle('show-all', event.target.checked);
+    });
+
+    document.getElementById('hideSettings').addEventListener('change', (event) => {
+      document.body.dataset.hideSettings = String(event.target.checked);
+    });
+
+    document.getElementById('tabTitle').addEventListener('input', (event) => {
+      document.title = event.target.value.trim() || '新标签页';
+    });
+
+    document.getElementById('timeEnable').addEventListener('change', (event) => {
+      document.querySelector('.clock-block').style.display = event.target.checked ? '' : 'none';
+    });
+
+    document.getElementById('use12Hour').addEventListener('change', updateClock);
+
+    document.getElementById('showSeconds').addEventListener('change', (event) => {
+      clockSeconds.hidden = !event.target.checked;
+      updateClock();
+    });
+
+    document.getElementById('clockSize').addEventListener('input', (event) => {
+      document.querySelector('.clock').style.fontSize = `${event.target.value}px`;
+    });
+
+    document.getElementById('dateSize').addEventListener('input', (event) => {
+      dateText.style.fontSize = `${event.target.value}px`;
+    });
+
+    document.getElementById('weatherEnable').addEventListener('change', (event) => {
+      document.getElementById('weather').style.display = event.target.checked ? '' : 'none';
+    });
+
+    document.getElementById('greetingEnable').addEventListener('change', (event) => {
+      document.getElementById('greeting').style.display = event.target.checked ? '' : 'none';
+    });
+
+    document.getElementById('greetingMode').addEventListener('change', () => updateGreeting(new Date().getHours()));
+    ['greetingMorning', 'greetingAfternoon', 'greetingEvening', 'greetingNight'].forEach((id) => {
+      document.getElementById(id).addEventListener('input', () => updateGreeting(new Date().getHours()));
+    });
+
+    document.getElementById('greetingSize').addEventListener('input', (event) => {
+      document.getElementById('greeting').style.fontSize = `${event.target.value}px`;
+    });
+
+    document.getElementById('weatherSize').addEventListener('input', (event) => {
+      document.getElementById('weather').style.fontSize = `${event.target.value}px`;
+    });
+
+    document.getElementById('searchEnable').addEventListener('change', (event) => {
+      document.querySelector('.search-block').style.display = event.target.checked ? '' : 'none';
+    });
+
+    document.getElementById('searchPlaceholder').addEventListener('input', (event) => {
+      searchInput.placeholder = event.target.value || '搜索';
+    });
+
+    document.getElementById('searchWidth').addEventListener('input', (event) => {
+      document.documentElement.style.setProperty('--search-width', `${event.target.value}px`);
+    });
+
+    document.getElementById('searchBg').addEventListener('input', (event) => {
+      document.documentElement.style.setProperty('--glass-alpha', String(Number(event.target.value) / 100));
+    });
+
+    document.getElementById('tempUnit').addEventListener('change', (event) => {
+      try { localStorage.setItem('newtab-home.temp-unit', event.target.value); } catch (error) {}
+      renderWeather();
+    });
+
+    document.getElementById('blurRange').addEventListener('input', (event) => {
+      document.documentElement.style.setProperty('--scene-blur', event.target.value + 'px');
+    });
+
+    document.getElementById('brightnessRange').addEventListener('input', (event) => {
+      document.documentElement.style.setProperty('--scene-brightness', String(Number(event.target.value) / 100));
+    });
+
+    document.getElementById('fadeRange').addEventListener('input', (event) => {
+      document.documentElement.style.setProperty('--bg-fade', `${event.target.value}ms`);
+    });
+
+    document.getElementById('bgType').addEventListener('change', (event) => {
+      document.body.dataset.theme = event.target.value === 'color' ? 'dark' : 'green';
+    });
+
+    document.getElementById('bgRefresh').addEventListener('click', applyBackground);
+
+    /* ----------------------------------------------------------
+       4.2 字体：西文 Times New Roman，汉字思源宋体
+       ---------------------------------------------------------- */
+    const FONT_STACKS = {
+      mixed: '"Times New Roman", "Source Han Serif CN", "思源宋体 CN", "Source Han Serif SC", "Noto Serif CJK SC", serif',
+      serif: '"Source Han Serif CN", "思源宋体 CN", "Source Han Serif SC", "Noto Serif CJK SC", serif',
+      times: '"Times New Roman", serif',
+      noto: '"Noto Sans SC", "Source Han Serif CN", "思源宋体 CN", sans-serif'
+    };
+
+    function applyFontFamily() {
+      const value = document.getElementById('fontFamily').value;
+      document.documentElement.style.setProperty('--ui-font', FONT_STACKS[value] || FONT_STACKS.mixed);
+    }
+    document.getElementById('fontApply').addEventListener('click', applyFontFamily);
+    applyFontFamily();
+
+    document.getElementById('fontWeight').addEventListener('change', (event) => {
+      document.documentElement.style.setProperty('--ui-weight', event.target.value);
+    });
+
+    function hexToRgba(hex, alpha) {
+      const h = hex.replace('#', '');
+      const r = parseInt(h.slice(0, 2), 16);
+      const g = parseInt(h.slice(2, 4), 16);
+      const b = parseInt(h.slice(4, 6), 16);
+      return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+    }
+
+    document.getElementById('fontColor').addEventListener('change', (event) => {
+      const value = event.target.value.trim();
+      if (!/^#[0-9a-fA-F]{6}$/.test(value)) return;
+      document.documentElement.style.setProperty('--text', value);
+      document.documentElement.style.setProperty('--text-soft', hexToRgba(value, 0.78));
+    });
+
+    document.getElementById('fontSize').addEventListener('input', (event) => {
+      document.documentElement.style.setProperty('--ui-scale', String(Number(event.target.value) / 100));
+      updateLayoutBadge();
+    });
+
+    document.getElementById('fontShadow').addEventListener('input', (event) => {
+      const blur = Number(event.target.value);
+      document.documentElement.style.setProperty('--ui-shadow-blur', `${blur}px`);
+      document.documentElement.style.setProperty('--ui-shadow-alpha', String(Math.min(0.4, Number((blur / 100).toFixed(2)))));
+    });
+
+    /* ----------------------------------------------------------
+       4.3 页面布局与自定义样式
+       ---------------------------------------------------------- */
+    const layoutBadge = document.getElementById('layoutBadge');
+
+    function updateLayoutBadge() {
+      const width = document.getElementById('pageWidth').value;
+      const gap = document.getElementById('pageGap').value;
+      const cols = document.getElementById('pageCols').value;
+      const scale = document.getElementById('fontSize').value;
+      layoutBadge.textContent = `宽度 ${width}px  ·  间距 ${gap}px  ·  ${cols} 列  ·  缩放 ${scale}%`;
+    }
+
+    const layoutToolboxBtn = document.getElementById('layoutToolbox');
+    layoutToolboxBtn.addEventListener('click', () => {
+      const on = document.body.classList.toggle('layout-tools');
+      layoutToolboxBtn.textContent = on ? '关闭' : '打开';
+      updateLayoutBadge();
+    });
+
+    document.getElementById('pageCols').addEventListener('change', (event) => {
+      document.body.dataset.pageCols = event.target.value;
+      updateLayoutBadge();
+    });
+
+    document.getElementById('pageWidth').addEventListener('input', (event) => {
+      document.documentElement.style.setProperty('--page-width', `${event.target.value}px`);
+      updateLayoutBadge();
+    });
+
+    document.getElementById('pageGap').addEventListener('input', (event) => {
+      document.documentElement.style.setProperty('--page-gap', `${event.target.value}px`);
+      updateLayoutBadge();
+    });
+
+    document.getElementById('cssApply').addEventListener('click', () => {
+      document.getElementById('customStyle').textContent = document.getElementById('customCss').value;
+    });
+
+    document.getElementById('cssClear').addEventListener('click', () => {
+      document.getElementById('customCss').value = '';
+      document.getElementById('customStyle').textContent = '';
+    });
+
+    /* ----------------------------------------------------------
+       4.1 天气：城市变化后重新获取，离线时使用内置示例
+       ---------------------------------------------------------- */
+    const weatherEl = document.getElementById('weather');
+    const weatherIconEl = document.getElementById('weatherIcon');
+    const tempTextEl = document.getElementById('tempText');
+    const cityInputEl = document.getElementById('cityInput');
+    const tempUnitEl = document.getElementById('tempUnit');
+
+    let currentWeather = { city: '北京', tempC: 15, label: '晴', icon: 'sun' };
+    let weatherRequestId = 0;
+
+    const WEATHER_ICONS = {
+      sun: `<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4.6" fill="currentColor" /><g stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 1.5v2.6M12 19.9v2.6M22.5 12h-2.6M4.1 12H1.5M19.4 4.6l-1.8 1.8M6.4 17.6l-1.8 1.8M19.4 19.4l-1.8-1.8M6.4 6.4 4.6 4.6" /></g></svg>`,
+      partly: `<svg viewBox="0 0 24 24"><circle cx="8.5" cy="8.5" r="3.6" fill="currentColor" opacity=".85" /><path d="M9.5 18.5h8.2a3.8 3.8 0 0 0 .2-7.6A5.4 5.4 0 0 0 7.2 11.5 3.5 3.5 0 0 0 9.5 18.5Z" fill="currentColor" opacity=".45" stroke="currentColor" stroke-width="1.3" /></svg>`,
+      cloud: `<svg viewBox="0 0 24 24"><path d="M7 18.5h10.2a3.8 3.8 0 0 0 .2-7.6A5.4 5.4 0 0 0 6.7 11.4 3.6 3.6 0 0 0 7 18.5Z" fill="currentColor" opacity=".5" stroke="currentColor" stroke-width="1.4" /></svg>`,
+      rain: `<svg viewBox="0 0 24 24"><path d="M7 15h10a3.6 3.6 0 0 0 .2-7.2A5.2 5.2 0 0 0 6.8 8.3 3.4 3.4 0 0 0 7 15Z" fill="currentColor" opacity=".5" stroke="currentColor" stroke-width="1.3" /><g stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="m9 18-1 2.5M13 18l-1 2.5M17 18l-1 2.5" /></g></svg>`,
+      snow: `<svg viewBox="0 0 24 24"><path d="M7 14.5h10a3.6 3.6 0 0 0 .2-7.2A5.2 5.2 0 0 0 6.8 7.8 3.4 3.4 0 0 0 7 14.5Z" fill="currentColor" opacity=".5" stroke="currentColor" stroke-width="1.3" /><g stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><path d="M9 18v3M7.5 19.5h3M15 18v3M13.5 19.5h3" /></g></svg>`,
+      storm: `<svg viewBox="0 0 24 24"><path d="M7 14.5h10a3.6 3.6 0 0 0 .2-7.2A5.2 5.2 0 0 0 6.8 7.8 3.4 3.4 0 0 0 7 14.5Z" fill="currentColor" opacity=".5" stroke="currentColor" stroke-width="1.3" /><path d="m13 16-3 4h3l-1 3 4-5h-3l1-2Z" fill="currentColor" /></svg>`,
+      fog: `<svg viewBox="0 0 24 24"><path d="M6 12h12a3.4 3.4 0 0 0 .2-6.8A5 5 0 0 0 5.9 6.2 3.2 3.2 0 0 0 6 12Z" fill="currentColor" opacity=".42" stroke="currentColor" stroke-width="1.3" /><g stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M5 16h14M7 19h10" /></g></svg>`
+    };
+
+    const FALLBACK_WEATHER = {
+      '北京': { tempC: 15, code: 0 },
+      '上海': { tempC: 22, code: 2 },
+      '广州': { tempC: 29, code: 80 },
+      '深圳': { tempC: 30, code: 3 },
+      '成都': { tempC: 20, code: 3 },
+      '杭州': { tempC: 23, code: 61 },
+      '西安': { tempC: 18, code: 1 },
+      '哈尔滨': { tempC: 2, code: 71 }
+    };
+
+    function weatherInfo(code) {
+      if (code === 0) return { label: '晴', icon: 'sun' };
+      if (code === 1 || code === 2) return { label: '少云', icon: 'partly' };
+      if (code === 3) return { label: '阴', icon: 'cloud' };
+      if (code === 45 || code === 48) return { label: '雾', icon: 'fog' };
+      if (code >= 51 && code <= 57) return { label: '毛毛雨', icon: 'rain' };
+      if (code >= 61 && code <= 67) return { label: '雨', icon: 'rain' };
+      if (code >= 71 && code <= 77) return { label: '雪', icon: 'snow' };
+      if (code >= 80 && code <= 82) return { label: '阵雨', icon: 'rain' };
+      if (code >= 85 && code <= 86) return { label: '阵雪', icon: 'snow' };
+      if (code >= 95) return { label: '雷阵雨', icon: 'storm' };
+      return { label: '晴', icon: 'sun' };
+    }
+
+    function renderWeather() {
+      const useFahrenheit = tempUnitEl.value === 'F';
+      const temp = useFahrenheit
+        ? Math.round(currentWeather.tempC * 9 / 5 + 32)
+        : Math.round(currentWeather.tempC);
+      tempTextEl.textContent = `${temp}°`;
+      weatherIconEl.innerHTML = WEATHER_ICONS[currentWeather.icon] || WEATHER_ICONS.sun;
+      weatherEl.setAttribute(
+        'aria-label',
+        `${currentWeather.city} 当前天气 ${currentWeather.label} ${temp} 度`
+      );
+    }
+
+    async function fetchWeather(city, requestId) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 8000);
+      try {
+        const geoResponse = await fetch(
+          `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(city)}&count=1&language=zh&format=json`,
+          { signal: controller.signal }
+        );
+        const geoData = await geoResponse.json();
+        const place = geoData.results && geoData.results[0];
+        if (!place) throw new Error('未找到城市');
+
+        const weatherResponse = await fetch(
+          `https://api.open-meteo.com/v1/forecast?latitude=${place.latitude}&longitude=${place.longitude}&current=temperature_2m,weather_code&timezone=auto`,
+          { signal: controller.signal }
+        );
+        const weatherData = await weatherResponse.json();
+        const code = weatherData.current && weatherData.current.weather_code;
+        const tempC = weatherData.current && weatherData.current.temperature_2m;
+        if (requestId !== weatherRequestId) return;
+        currentWeather = {
+          city: place.name || city,
+          tempC: typeof tempC === 'number' ? tempC : 15,
+          ...weatherInfo(code)
+        };
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+
+    async function updateWeather(city) {
+      const name = city.trim() || '北京';
+      const requestId = ++weatherRequestId;
+      try {
+        await fetchWeather(name, requestId);
+      } catch (error) {
+        if (requestId !== weatherRequestId) return;
+        const fallback = FALLBACK_WEATHER[name];
+        currentWeather = fallback
+          ? { city: name, tempC: fallback.tempC, ...weatherInfo(fallback.code) }
+          : { city: name, tempC: 15, label: '晴', icon: 'sun' };
+      }
+      if (requestId === weatherRequestId) renderWeather();
+    }
+
+    cityInputEl.addEventListener('change', () => {
+      try { localStorage.setItem('newtab-home.city', cityInputEl.value.trim() || '北京'); } catch (error) {}
+      updateWeather(cityInputEl.value);
+    });
+
+    cityInputEl.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter') {
+        event.preventDefault();
+        cityInputEl.dispatchEvent(new Event('change'));
+      }
+    });
+
+    try {
+      cityInputEl.value = localStorage.getItem('newtab-home.city') || '北京';
+      tempUnitEl.value = localStorage.getItem('newtab-home.temp-unit') || 'C';
+    } catch (error) {}
+    renderWeather();
+    updateWeather(cityInputEl.value);
+
+    /* ==========================================================
+       5. 自定义背景图片上传
+       ========================================================== */
+    const uploadedBg = document.getElementById('uploadedBg');
+    const bgUpload = document.getElementById('bgUpload');
+    const bgThumbs = document.getElementById('bgThumbs');
+    const bgHint = document.getElementById('bgHint');
+    const BG_STORAGE_KEY = 'newtab-home.backgrounds.v1';
+    const BG_ACTIVE_KEY = 'newtab-home.active-background.v1';
+
+    let backgrounds = [];
+    let activeBgId = null;
+
+    function persistBackgrounds() {
+      try {
+        localStorage.setItem(BG_STORAGE_KEY, JSON.stringify(backgrounds));
+        localStorage.setItem(BG_ACTIVE_KEY, activeBgId || '');
+        bgHint.textContent = '图片会自动压缩至最长边 1600px，并保存在本机浏览器中。';
+      } catch (error) {
+        bgHint.textContent = '浏览器存储空间不足，本次修改仅在当前页面有效。';
+      }
+    }
+
+    function applyBackground() {
+      const active = backgrounds.find((item) => item.id === activeBgId);
+      if (!active) {
+        uploadedBg.style.backgroundImage = '';
+        document.body.removeAttribute('data-custom-bg');
+        return;
+      }
+      uploadedBg.style.backgroundImage = `url("${active.data}")`;
+      document.body.dataset.customBg = 'true';
+    }
+
+    function renderBackgrounds() {
+      bgThumbs.innerHTML = backgrounds
+        .map((item) => {
+          const activeClass = item.id === activeBgId ? ' active' : '';
+          return `<div class="bg-thumb${activeClass}" data-id="${item.id}" style="background-image:url('${item.data}')">
+            <button type="button" data-remove="${item.id}" aria-label="删除背景">×</button>
+          </div>`;
+        })
+        .join('');
+    }
+
+    function setActiveBackground(id) {
+      activeBgId = id;
+      renderBackgrounds();
+      applyBackground();
+      persistBackgrounds();
+    }
+
+    function removeBackground(id) {
+      backgrounds = backgrounds.filter((item) => item.id !== id);
+      if (activeBgId === id) activeBgId = backgrounds.length ? backgrounds[0].id : null;
+      renderBackgrounds();
+      applyBackground();
+      persistBackgrounds();
+    }
+
+    function compressImage(file) {
+      return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onerror = () => reject(new Error('读取失败'));
+        reader.onload = () => {
+          const img = new Image();
+          img.onerror = () => reject(new Error('图片解析失败'));
+          img.onload = () => {
+            const maxEdge = 1600;
+            const scale = Math.min(1, maxEdge / Math.max(img.width, img.height));
+            const canvas = document.createElement('canvas');
+            canvas.width = Math.max(1, Math.round(img.width * scale));
+            canvas.height = Math.max(1, Math.round(img.height * scale));
+            const ctx = canvas.getContext('2d');
+            ctx.fillStyle = '#ffffff';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+            ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+            resolve(canvas.toDataURL('image/jpeg', 0.78));
+          };
+          img.src = reader.result;
+        };
+        reader.readAsDataURL(file);
+      });
+    }
+
+    bgUpload.addEventListener('change', async (event) => {
+      const files = Array.from(event.target.files)
+        .filter((file) => file.type.startsWith('image/'))
+        .slice(0, 6);
+      if (!files.length) return;
+
+      bgHint.textContent = '正在处理图片…';
+      try {
+        for (const file of files) {
+          const data = await compressImage(file);
+          backgrounds.unshift({
+            id: `bg-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+            data
+          });
+        }
+        backgrounds = backgrounds.slice(0, 6);
+        activeBgId = backgrounds[0].id;
+        renderBackgrounds();
+        applyBackground();
+        persistBackgrounds();
+      } catch (error) {
+        bgHint.textContent = '图片处理失败，请换一张图片重试。';
+      }
+      event.target.value = '';
+    });
+
+    bgThumbs.addEventListener('click', (event) => {
+      const removeButton = event.target.closest('[data-remove]');
+      if (removeButton) {
+        event.stopPropagation();
+        removeBackground(removeButton.dataset.remove);
+        return;
+      }
+      const thumb = event.target.closest('.bg-thumb');
+      if (thumb) setActiveBackground(thumb.dataset.id);
+    });
+
+    document.getElementById('bgReset').addEventListener('click', () => {
+      activeBgId = null;
+      renderBackgrounds();
+      applyBackground();
+      persistBackgrounds();
+    });
+
+    document.getElementById('bgClear').addEventListener('click', () => {
+      backgrounds = [];
+      activeBgId = null;
+      renderBackgrounds();
+      applyBackground();
+      persistBackgrounds();
+    });
+
+    try {
+      const stored = JSON.parse(localStorage.getItem(BG_STORAGE_KEY) || '[]');
+      backgrounds = Array.isArray(stored) ? stored.slice(0, 6) : [];
+      activeBgId = localStorage.getItem(BG_ACTIVE_KEY) || null;
+    } catch (error) {
+      backgrounds = [];
+      activeBgId = null;
+    }
+    renderBackgrounds();
+    applyBackground();
+
+    /* ==========================================================
+       6. 恢复已保存的设置（最后执行，确保联动均已绑定）
+       ========================================================== */
+    loadSettings();
+  </script>
+</body>
+</html>
